@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Harbor & Finch | Operations Console</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand"><span class="brand-mark">H</span><div><strong>HARBOR &amp; FINCH</strong><small>OPERATIONS CONSOLE</small></div></div>
+  <div class="nav-label">WORKSPACE</div>
+  <nav id="nav">
+    <button class="nav-item active" data-view="overview"><span>▦</span>Overview</button>
+    <button class="nav-item" data-view="finance"><span>▤</span>Finance · LedgerOne</button>
+    <button class="nav-item" data-view="support"><span>▧</span>Support · HelpDeskr</button>
+    <button class="nav-item" data-view="storage"><span>▣</span>Shared files · BlueVault</button>
+    <button class="nav-item" data-view="identity"><span>♙</span>Identity · SSO / HR</button>
+    <button class="nav-item" data-view="integrations"><span>⇄</span>Integrations</button>
+    <button class="nav-item" data-view="operations"><span>◫</span>Operations</button>
+    <div class="nav-label sub">SECURITY</div>
+    <button class="nav-item" data-view="siem"><span>⌁</span>SIEM alerts</button>
+    <button class="nav-item" data-view="logs"><span>≡</span>All logs</button>
+    <a class="nav-item attack-link" href="/attacker.html"><span>↗</span>Attack simulator</a>
+  </nav>
+  <div class="sidebar-foot"><span class="dot"></span> Local simulation · synthetic data</div>
+</aside>
+<main class="main">
+  <header class="topbar"><div><div class="crumb">CASE CR-26-047 <span>/</span> <b id="sectionTitle">Overview</b></div><h1 id="pageTitle">Company overview</h1></div><div class="user"><span class="live-dot"></span><div><strong>Demo environment</strong><small>localhost only</small></div></div></header>
+  <section id="content" class="content"></section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
