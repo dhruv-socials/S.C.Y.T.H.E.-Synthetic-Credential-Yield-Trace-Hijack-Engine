@@ -1,7 +1,10 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
+import argparse
+import socket
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).parent
 PORT = 8765
@@ -38,13 +41,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path == "/api/health":
-            return self._send(200, json.dumps({"ok":True,"service":"Harbor & Finch local simulation API","host":"127.0.0.1","port":PORT,"mode":"synthetic-only"}))
-        if self.path == "/api/simulator/action":
-            return self._send(200, json.dumps({"service":"Harbor & Finch local simulation API","method":"POST","endpoint":"/api/simulator/action","scenarios":["ticket-search","ticket-exports","bluevault-reads","sso-failures","vendor-bank-change","full-sequence"],"note":"GET only describes the endpoint. Run scenarios from attacker.html."}))
-        if self.path == "/api/state":
+        path = urlsplit(self.path).path
+        if path == "/api/health":
+            return self._send(200, json.dumps({"ok":True,"service":"Harbor & Finch simulation API","host":self.headers.get("Host","localhost"),"port":PORT,"mode":"synthetic-only"}))
+        if path == "/api/simulator/action":
+            return self._send(200, json.dumps({"service":"Harbor & Finch local simulation API","method":"POST","endpoint":"/api/simulator/action","scenarios":["ticket-search","ticket-exports","bluevault-reads","sso-failures","password-spray","authorization-probes","injection-probes","rate-limit","ssrf-blocked","vendor-bank-change","full-sequence"],"note":"GET only describes the endpoint. Run scenarios from attacker.html. New attack-pattern scenarios emit synthetic events only."}))
+        if path == "/api/state":
             return self._send(200, json.dumps(STATE))
-        rel = "index.html" if self.path in ("/", "") else self.path.lstrip("/")
+        rel = "index.html" if path in ("/", "") else path.lstrip("/")
         target = (ROOT / rel).resolve()
         if ROOT.resolve() not in target.parents and target != ROOT.resolve():
             return self._send(404, "Not found", "text/plain; charset=utf-8")
@@ -55,10 +59,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global STATE
-        if self.path == "/api/reset":
+        path = urlsplit(self.path).path
+        if path == "/api/reset":
             STATE = fresh_state()
             return self._send(200, json.dumps({"ok": True, "state": STATE}))
-        if self.path != "/api/simulator/action":
+        if path != "/api/simulator/action":
             return self._send(404, json.dumps({"error":"not found"}))
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -89,6 +94,28 @@ class Handler(BaseHTTPRequestHandler):
                 ("SSO (SIMULATION)","a.kapoor","sign-in attempt 2 · bad password","E03 pattern; no credential submitted","high"),
                 ("SSO (SIMULATION)","a.kapoor","sign-in attempt 3 · MFA failed · access denied","E03 pattern; no authentication performed","high"),
             ],
+            "password-spray": [
+                ("SSO (SIMULATION)","demo-user-01","synthetic sign-in failure · account 1 of 4","Password-spray pattern only; no password sent","high"),
+                ("SSO (SIMULATION)","demo-user-02","synthetic sign-in failure · account 2 of 4","Password-spray pattern only; no password sent","high"),
+                ("SSO (SIMULATION)","demo-user-03","synthetic sign-in failure · account 3 of 4","Password-spray pattern only; no password sent","high"),
+                ("SSO (SIMULATION)","demo-user-04","synthetic sign-in failure · account 4 of 4","Password-spray pattern only; no password sent","high"),
+            ],
+            "authorization-probes": [
+                ("LedgerOne (SIMULATION)","demo-readonly-role","GET vendor V-0412 · denied by mock policy","BOLA / object authorization check; no vendor data returned","high"),
+                ("LedgerOne (SIMULATION)","demo-readonly-role","PATCH bank field · denied by mock policy","Property/function authorization check; no state changed","critical"),
+                ("HelpDeskr (SIMULATION)","demo-readonly-role","GET ticket TKT-48213 · denied by mock policy","Object authorization check; synthetic denial","high"),
+            ],
+            "injection-probes": [
+                ("WAF (SIMULATION)","demo-client","input pattern flagged · SQL-like marker","Detection-only string; never executed or sent to a database","medium"),
+                ("WAF (SIMULATION)","demo-client","input pattern flagged · script-like marker","Detection-only string; never rendered as HTML or executed","medium"),
+            ],
+            "rate-limit": [
+                ("API Gateway (SIMULATION)","demo-client","bounded request burst · requests 1–5 accepted","Five synthetic events only; no load generated","medium"),
+                ("API Gateway (SIMULATION)","demo-client","request 6 · mock rate limit returned 429","Rate-limit control demonstration; no service stress","high"),
+            ],
+            "ssrf-blocked": [
+                ("API Gateway (SIMULATION)","demo-client","URL validation · private metadata target rejected","SSRF pattern recorded as text only; no outbound request made","high"),
+            ],
             "vendor-bank-change": [
                 ("LedgerOne (SIMULATION)","sim-key-tb-07","GET vendor · V-0412 masked details","E18/E19 workflow context; synthetic request","medium"),
                 ("LedgerOne (SIMULATION)","sim-key-tb-07","PATCH V-0412 bank field · ****4417 → ****9083","E18 req-5f61b0de8 · E19 chg-8b9888c39b pattern; synthetic mutation","critical"),
@@ -104,13 +131,42 @@ class Handler(BaseHTTPRequestHandler):
             scenario_events = scripts.get(scenario)
         if not scenario_events:
             return self._send(400, json.dumps({"error":"unsupported synthetic scenario"}))
+        attack_labels = {
+            "ticket-search": ("Sensitive ticket discovery / credential hunting", "DET-APP-01 · sensitive terms followed by a ticket read"),
+            "ticket-exports": ("Bulk data collection / export abuse", "DET-DATA-02 · export create-download-delete sequence"),
+            "bluevault-reads": ("Sensitive file access via integration key", "DET-STOR-03 · repeated reads of finance-sensitive objects"),
+            "sso-failures": ("Targeted password guessing / MFA failure", "DET-ID-01 · repeated failures for one identity"),
+            "password-spray": ("Password-spray pattern", "DET-ID-02 · failures distributed across identities"),
+            "authorization-probes": ("Broken object / function authorization probes", "DET-API-01 · denied cross-object and privileged-operation checks"),
+            "injection-probes": ("Injection indicators · detection-only", "DET-WEB-01 · harmless marker strings flagged by mock WAF"),
+            "rate-limit": ("Rate-limit control exercise · bounded", "DET-API-04 · synthetic threshold crossing and mock 429"),
+            "ssrf-blocked": ("SSRF pattern · blocked before request", "DET-API-07 · private-metadata target rejected by mock validation"),
+            "vendor-bank-change": ("Integration credential misuse / unauthorized change pattern", "DET-FIN-01 · sensitive vendor bank-field PATCH; verify approval"),
+            "full-sequence": ("Multi-system hypothesis replay · unproven chain", "DET-CORR-01 · correlate related events; separate leads remain unlinked"),
+        }
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        source_address = self.client_address[0]
         generated=[]
         for i,step in enumerate(scenario_events,1):
             if not isinstance(step, (list, tuple)) or len(step) != 5:
                 return self._send(500, json.dumps({"error":f"invalid scenario definition at step {i}; expected five fields"}))
             system,actor,event,evidence,severity = step
-            generated.append({"time":stamp,"system":system,"actor":actor,"source":"localhost","event":f"Step {i:02d} · {event}","result":"simulated","evidence":"SIMULATION only · "+evidence,"severity":severity,"priority_reason":("Potential finance instruction change; verify approval and downstream payment" if severity=="critical" else "Sensitive data access or identity anomaly; investigate against source records" if severity=="high" else "Unusual workflow outcome; review with surrounding events"),"step":i,"scenario":scenario})
+            row_scenario = scenario
+            if scenario == "full-sequence":
+                if system.startswith("HelpDeskr") and "export." in event: row_scenario = "ticket-exports"
+                elif system.startswith("HelpDeskr"): row_scenario = "ticket-search"
+                elif system.startswith("BlueVault"): row_scenario = "bluevault-reads"
+                elif system.startswith("LedgerOne"): row_scenario = "vendor-bank-change"
+            row_attack_type, row_detection_rule = attack_labels[row_scenario]
+            event_lower = event.lower()
+            if "denied" in event_lower: outcome = "denied · mock policy"
+            elif "flagged" in event_lower: outcome = "flagged · detection-only"
+            elif "429" in event_lower: outcome = "429 · mock rate limit"
+            elif "rejected" in event_lower: outcome = "blocked · mock validation"
+            elif "failed" in event_lower or "bad password" in event_lower: outcome = "failure · synthetic"
+            elif "patch" in event_lower: outcome = "200 · mock-only mutation"
+            else: outcome = "recorded · synthetic"
+            generated.append({"time":stamp,"system":system,"actor":actor,"source":source_address,"event":f"Step {i:02d} · {event}","result":outcome,"evidence":"SIMULATION only · "+evidence,"severity":severity,"attack_type":row_attack_type,"detection_rule":row_detection_rule,"priority_reason":("Critical triage label: sensitive finance mutation in the mock; validate approval and payment outcome" if severity=="critical" else "High triage label: sensitive access or identity pattern; investigate the matching synthetic trace" if severity=="high" else "Medium triage label: detection exercise only; inspect context and control response"),"step":i,"scenario":scenario})
         if scenario in ("ticket-exports","full-sequence"):
             STATE["sim_counts"]["helpdesk_exports"] += 3
         if scenario in ("bluevault-reads","full-sequence"):
@@ -121,13 +177,21 @@ class Handler(BaseHTTPRequestHandler):
             STATE["scenario_changed"] = True
             STATE["bank_account"] = "****9083"
         STATE["events"] = generated + STATE["events"]
-        STATE["events"].insert(0,{"time":stamp,"system":"SIEM (SIMULATION)","actor":"local demo correlation","source":"localhost","event":f"Scenario recorded: {scenario}","result":f"{len(generated)} synthetic events added","evidence":"SIMULATION only · generated demo record, not original case evidence","severity":"info","priority_reason":"Audit marker only; no incident attribution"})
+        STATE["events"].insert(0,{"time":stamp,"system":"SIEM (SIMULATION)","actor":"local demo correlation","source":source_address,"event":f"Scenario recorded: {scenario}","result":f"{len(generated)} synthetic events added","evidence":"SIMULATION only · generated demo record, not original case evidence","severity":"info","priority_reason":"Audit marker only; no incident attribution"})
         return self._send(200, json.dumps({"ok":True,"scenario":scenario,"generated":generated,"state":STATE}))
 
     def log_message(self, fmt, *args):
         pass
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Harbor & Finch synthetic local simulation")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address; use 0.0.0.0 only for a trusted LAN demo")
+    args = parser.parse_args()
     print(f"Harbor & Finch simulation available at http://127.0.0.1:{PORT}")
-    print("Synthetic local demo only. Ctrl+C to stop.")
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    if args.host == "0.0.0.0":
+        addresses = sorted({item[4][0] for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET) if not item[4][0].startswith("127.")})
+        for address in addresses:
+            print(f"Other devices on this trusted LAN: http://{address}:{PORT}")
+        print("LAN mode is unauthenticated synthetic demo access. Do not expose this port to the internet or an untrusted network.")
+    print("Synthetic demo only. Ctrl+C to stop.")
+    ThreadingHTTPServer((args.host, PORT), Handler).serve_forever()

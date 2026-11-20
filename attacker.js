@@ -10,14 +10,17 @@ function showStatus(message,type=''){
 
 function localPageError(){
   if(location.protocol==='file:'){
-    showStatus('This page was opened as a file. Start the local server, then open http://127.0.0.1:8765/attacker.html in your browser.','error');
-    return true;
-  }
-  if(location.hostname!=='127.0.0.1'&&location.hostname!=='localhost'){
-    showStatus('Open the simulator from http://127.0.0.1:8765/attacker.html so it shares the local company system.','error');
+    showStatus('This page was opened as a file. Start the demo server and open its HTTP URL, not the file directly.','error');
     return true;
   }
   return false;
+}
+
+function unreachableMessage(){
+  const local=['127.0.0.1','localhost','::1'].includes(location.hostname);
+  return local
+    ?'The local server could not be reached. Run start_demo.bat on this computer and open the simulator from its localhost URL.'
+    :'The company host could not be reached. Start start_demo_lan.bat on the host computer, use its LAN URL, and check that both devices are on the same trusted network.';
 }
 
 async function checkServer(){
@@ -28,7 +31,7 @@ async function checkServer(){
     const health=await response.json();
     showStatus(`${health.service} online · ready for synthetic scenarios.`,'success');
   }catch{
-    showStatus('Local server is not reachable. Run start_demo.bat in the demo folder, then open http://127.0.0.1:8765/attacker.html.','error');
+    showStatus(unreachableMessage(),'error');
   }
 }
 
@@ -78,7 +81,7 @@ buttons.forEach(button=>button.addEventListener('click',async()=>{
     showStatus(`${button.textContent.trim()} complete · ${result.generated.length} synthetic audit events written. Review the matching company tools, then SIEM or Logs.`,'success');
   }catch(error){
     const message=error instanceof TypeError||error.message==='Failed to fetch'
-      ?'The local server could not be reached. Run start_demo.bat in the demo folder and open the simulator from its localhost URL.'
+      ?unreachableMessage()
       :`Scenario failed: ${error.message}`;
     showStatus(message,'error');
   }finally{
@@ -98,7 +101,7 @@ document.querySelector('#reset-simulation')?.addEventListener('click',async()=>{
     showStatus('Company mock reset. Synthetic actions were cleared; seeded case excerpts remain.','success');
   }catch(error){
     showStatus(error instanceof TypeError||error.message==='Failed to fetch'
-      ?'Could not reset because the local server is unreachable. Start it with start_demo.bat first.'
+      ?`Could not reset. ${unreachableMessage()}`
       :`Reset failed: ${error.message}`,'error');
   }
 });
