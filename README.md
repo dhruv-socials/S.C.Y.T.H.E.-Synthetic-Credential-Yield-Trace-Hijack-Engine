@@ -1,7 +1,5 @@
 # S.C.Y.T.H.E.
 
-# S.C.Y.T.H.E.
-
 **Synthetic Credential Yield Trace Hijack Engine** is a local, evidence-led offensive attack simulator for the Harbor & Finch case study. It replays selected integration and identity activity as synthetic events, then shows how a demonstration SIEM could prioritize those events.
 
 ## What this demo does
